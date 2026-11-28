@@ -89,6 +89,7 @@ Bugs found only by actually running the automation (or analyzing its output):
 | zsh-completions default (pinned `0.36.0`) | fpath-before-compinit via the antidote fpath bundle file; near-zero startup cost. Tag naming verified per repo: zsh-completions tags are NOT v-prefixed, autosuggestions ARE (`v0.7.1`) — the v1 pin `0.7.1` silently fell back to latest (latent bug, fixed by resolving tags via git ls-remote) |
 | `AUTO_CD`, no framework, rationalise-dot widget | User preference; rationalise-dot (bindkey `.`) replaces manydots-magic as an inline widget — same `...` ancestor navigation without the external plugin's zle-wrap ordering quirks |
 | zsh stack binaries via pinned .deb/tarball | patina `1.12.0` and zoxide `0.10.0` ship .debs → dpkg-managed, skip-if-installed via the same `dpkg -s` pattern as apt packages; atuin `v18.24.8` via release tarball downloaded to file (never `curl \| sh`, extending the download-to-file rule); zoxide is not in bookworm repos; fzf comes from apt (0.38.0) |
+| wsl-setup.ps1 v3: reviewed rewrite adopted (Nov 28) | External review found comment bloat, stage-progress over-engineering, and a PSUseApprovedVerbs warning (`Clean-WslOutput` - "Clean" is not an approved verb). Adopted the reviewed structure with three corrections caught in review: (1) `[Parameter(ValueFromRemainingArguments)]` makes Invoke-Wsl an ADVANCED function which silently swallows single-dash tokens at call sites (`-d` vanished → wsl.exe launched an interactive session and hung) — probe-proven with an argv-echo; fix = simple function + splatted-array call sites; (2) the POSIX-escape replacement doubled the backslash — fix = literal `String.Replace`; (3) renames to approved verbs (`Format-WslOutput`, `Convert-PosixSingleQuote`). The `id -un` call site is live-verified against real wsl.exe |
 | swap=1GB (owner-adjusted from doc-exact 4GB) | Storage-saving adjustment, declared in PRD |
 | TTY-gated colors (`-t 1`) | Piped/captured output (tests, logs) stays plain so assertions never break |
 | Skip-if-installed everywhere | Rerun-safe; partial failures resume without reinstalling |
@@ -150,15 +151,22 @@ Bugs found only by actually running the automation (or analyzing its output):
    see §8.3).
 3. Open (non-blocking): none — all raised requests are implemented.
 
-## 8.3 Test suite location (updated Nov 20, twice)
+## 8.3 Test suite location (updated Nov 20, twice; wiped + rebuilt Nov 28)
 
 The verify-and-fix loop was briefly committed in-repo (`tests/`) and then
 removed by decision the same day: the repo keeps documentation only
 (`docs/`), the suite stays ephemeral in `%TEMP%\wsl-tests` (battery:
 syntax, sandbox sim, pinned-URL HEAD checks, pin consistency, v1 remnants,
 doc lint, hygiene), and the loop protocol is preserved as
-`docs/verification-loop.md`. If `%TEMP%` is wiped, re-create the suite from
-this document's §6 description and `docs/verification-loop.md`.
+`docs/verification-loop.md`.
+
+**Nov 28: Temp cleanup wiped the suite as this section predicted.** It was
+rebuilt from the session context: `run-sim-tests.sh`, `verify-all.sh`, and
+`ps-component-tests.ps1` are faithful reconstructions (all mocks and
+assertions current); `verify-install.sh` and `verify-install.ps1` were
+re-created from the documented contract in §6 and are functionally
+equivalent but not byte-identical to the lost originals. The suite's
+ephemeral location remains a known, accepted trade-off.
 
 ## 9. File Map
 

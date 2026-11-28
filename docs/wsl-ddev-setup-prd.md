@@ -161,6 +161,7 @@ below the documented `memory=10GB`). Warns if Docker Desktop is installed
 (Docker docs require removing it before Docker CE).
 
 ### FR-02 - Distro Decision Tree
+Two branches, decided by whether a distro is already installed:
 - Branch 1 - distro installed: enforces the single-distro rule (aborts with
   the list of registered distros and removal instructions if more than one),
   validates the distro is Debian (aborts otherwise), writes `.wslconfig`
@@ -169,22 +170,22 @@ below the documented `memory=10GB`). Warns if Docker Desktop is installed
   first launch (when the distro still defaults to root, its own setup asks
   for the UNIX username and password — the documented flow per
   learn.microsoft.com/windows/wsl), copying the provisioner from the
-  automounted repo path into the Linux filesystem, running it from `~`, and
-  optional cleanup. Credentials are typed natively in Debian and never pass
-  through PowerShell. Rerunning wsl-setup.ps1 after provisioning is harmless
+  automounted repo path into the Linux filesystem (single-quoted and
+  POSIX-escaped, so paths with spaces or quotes survive), running it from
+  `~`, and optional cleanup. Credentials are typed natively in Debian and
+  never pass through PowerShell. Capability warnings repeat in the guide
+  (see FR-04). Rerunning wsl-setup.ps1 after provisioning is harmless
   (idempotent guidance).
-- Branch 2 - distro absent, WSL feature absent: run `wsl --install -d Debian`
-  (Debian-only applies to every branch), print restart feedback, exit. The
-  restart is for the Windows feature activation only (first-time); the Debian
-  distro itself never requires one. Distro download: retry with backoff, then
+- Branch 2 - distro absent: run `wsl --install -d Debian` (Debian-only
+  applies to every branch) — this enables the Windows features and unpacks
+  the distro in one command. Distro download: retry with backoff, then
   `--web-download` fallback — bypasses the Store CDN when
   `WININET_E_CONNECTION_RESET` hits (documented fix per
-  learn.microsoft.com/windows/wsl/install). Rerunning after restart lands in
-  Branch 1, whose guide covers the native first launch.
-- Branch 3 - distro absent, WSL feature present: install Debian directly
-  (`wsl --install -d Debian`, no distro picker) with the same download
-  retry + `--web-download` fallback, then exit. Rerunning lands
-  in Branch 1, whose guide covers the native first launch.
+  learn.microsoft.com/windows/wsl/install). Next steps are printed with a
+  restart step included only when the WSL features were not already enabled
+  (the restart is for Windows feature activation, first-time only; the
+  Debian distro itself never requires one). Rerunning lands in Branch 1,
+  whose guide covers the native first launch.
 
 ### FR-03 - Write .wslconfig
 Writes `%UserProfile%\.wslconfig` with the exact documented content, shows the
