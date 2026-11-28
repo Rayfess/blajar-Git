@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
 # provision-wsl.sh - Linux side of the WSL2 + DDEV setup automation.
-# Implements FR-05..FR-18 of docs/wsl-ddev-setup-prd.md.
-#
-# Supported distro (PRD): Debian >= 12 ONLY. The script verifies the running
-# distro from /etc/os-release and aborts on anything else.
 #
 # Run inside WSL (see wsl-setup.ps1's printed handoff guide):
 #     bash provision-wsl.sh [--no-upgrade] [--skip-ca-import] [--log F] [--pause N]
@@ -13,17 +9,17 @@
 set -euo pipefail
 
 # USER may be unset in minimal/non-login invocation contexts (e.g. wsl -e bash);
-# resolve it once so set -u cannot abort later tasks (FR-09/FR-11).
+# resolve it once so set -u cannot abort later tasks.
 USER="${USER:-$(id -un)}"
 
 # Windows-PATH scrub: wsl.conf's appendWindowsPath=false only applies to the
-# NEXT session (it is written in FR-06 and applied by FR-18's wsl --shutdown).
-# During THIS run the Windows PATH is still appended, so Windows node/npm/code
-# resolve first and poison tool detection - real-run bug #10: nvm's installer
-# listed C:\Users\...\AppData\Roaming\npm globals and a Windows `node` could
-# satisfy the "already installed" check. Every interop call in this script
-# (certutil.exe, wsl.exe) uses an absolute /mnt/c/... path, so dropping the
-# /mnt/* entries is safe.
+# NEXT session (written by the wsl.conf stage, applied by the final
+# wsl --shutdown). During THIS run the Windows PATH is still appended, so
+# Windows node/npm/code resolve first and poison tool detection - real-run
+# bug #10: nvm's installer listed C:\Users\...\AppData\Roaming\npm globals
+# and a Windows `node` could satisfy the "already installed" check. Every
+# interop call in this script (certutil.exe, wsl.exe) uses an absolute
+# /mnt/c/... path, so dropping the /mnt/* entries is safe.
 if [[ "$PATH" == */mnt/* ]]; then
     PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v -e '^/mnt/' -e '^$' | paste -sd:)"
     export PATH
@@ -103,7 +99,7 @@ ZSH_COMPLETIONS_REF="0.36.0"           # github.com/zsh-users/zsh-completions (t
 ZSH_PATINA_VERSION="1.12.0"            # github.com/michel-kraemer/zsh-patina (tag has NO v-prefix - real-run bug #8; .deb: zsh-patina_<ver>_<arch>.deb; binary supports --version - verified on first real run)
 ATUIN_VERSION="v18.24.8"               # github.com/atuinsh/atuin (tags v-prefixed; tarball asset: atuin-<target>.tar.gz - no version in the asset NAME)
 ZOXIDE_VERSION="v0.10.0"               # github.com/ajeetdsouza/zoxide (tags v-prefixed; .deb asset: zoxide_<ver-without-v>-1_<arch>.deb - the '-1' is the upstream Debian revision, part of the asset name; not in bookworm repos)
-# Source references (official docs, kept for traceability - PRD "no version rot"):
+# Source references (official docs):
 #   Docker CE install : https://docs.docker.com/engine/install/debian/
 #   DDEV              : https://docs.ddev.com/ (install script: ddev.com/install.sh)
 #   bun               : https://bun.sh/docs/installation (its installer needs unzip)
@@ -212,7 +208,7 @@ inv() { # label, binary, [version args...] - 3rd+ args passed to the binary; sta
         ab "$label: not installed (queued for installation in ${INV_STAGE:-FR-08+})"
     fi
 }
-# --- docker helpers (shared: FR-05 inventory, FR-11 install, FR-12+ usage) ---
+# --- docker helpers (shared by the inventory and all docker call sites) ---
 run_docker() {
     # NOTE: 'id -nG "$USER"' reads the group DATABASE - which usermod already
     # updated - while the CURRENT session's process groups (what the socket
@@ -347,7 +343,7 @@ task_end
 # ============================================================ FR-08 ========
 task_start "FR-08" "Development tools" \
     "Install only what is missing: curl, git, zsh, fzf, unzip, xz-utils, build-essential, Node.js LTS + npm (via pinned nvm), bun (official installer)."
-BASE_PKGS=(curl git zsh ca-certificates unzip xz-utils build-essential fzf)   # unzip: bun installer; xz-utils: nvm node tarballs; fzf: fzf-tab backend (FR-09)
+BASE_PKGS=(curl git zsh ca-certificates unzip xz-utils build-essential fzf)   # unzip: bun installer; xz-utils: nvm node tarballs; fzf: fzf-tab backend
 MISSING_PKGS=()
 for p in "${BASE_PKGS[@]}"; do
     if ! dpkg -s "$p" >/dev/null 2>&1; then MISSING_PKGS+=("$p"); fi
@@ -374,10 +370,10 @@ else
     curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh" -o "$NVM_INSTALLER"   # inspectable before running
     # PROFILE=/dev/null is nvm's documented switch to skip rc-file appends -
     # without it the installer pollutes ~/.bashrc (real-run bug #10); zsh
-    # wiring is done in FR-09's managed block instead.
+    # wiring is done in the managed block instead.
     PROFILE=/dev/null bash "$NVM_INSTALLER"
     rm -f "$NVM_INSTALLER"
-    . "$HOME/.nvm/nvm.sh"          # load nvm in this session (zsh wiring is FR-09)
+    . "$HOME/.nvm/nvm.sh"          # load nvm in this session (zsh wiring happens in the managed block)
     nvm install --lts              # current LTS Node + bundled npm (official nvm flow)
     chg "Node.js LTS installed via nvm: $(node --version) (npm $(npm --version)) (nvm $(nvm --version))"
 fi
@@ -496,7 +492,7 @@ HISTSIZE=50000
 SAVEHIST=50000
 setopt HIST_IGNORE_ALL_DUPS HIST_FIND_NO_DUPS SHARE_HISTORY EXTENDED_HISTORY AUTO_CD
 
-# 2. nvm (Node LTS from FR-08)
+# 2. nvm
 export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
 
@@ -790,10 +786,9 @@ create_portainer() {   # single home for the exact run invocation (fresh-create 
         $CERT_FLAGS >/dev/null
 }
 if portainer_exists; then
-    # Heal checks first (audit #8: LAN exposure auto-recreates now, matching the
-    # PRD promise instead of just warning). Do NOT wipe portainer_data: with the
-    # flags supplied, Portainer copies the pair over the datastore's self-signed
-    # one on boot.
+    # Heal checks first (audit #8: LAN exposure auto-recreates instead of only
+    # warning). Do NOT wipe portainer_data: with the flags supplied, Portainer
+    # copies the pair over the datastore's self-signed one on boot.
     RECREATE=0
     RECREATE_WHY=""
     if [[ "$CERT_OK" == "1" ]] && ! run_docker inspect portainer --format '{{json .Mounts}}' 2>/dev/null | grep -q portainer.crt; then
@@ -845,7 +840,7 @@ if [[ -n "$DDEV_V" ]] && run_docker info >/dev/null 2>&1; then
 else
     status "ddev" 1 "not installed or docker unreachable"
 fi
-# zsh stack v2 (FR-09): manager + plugins + binaries all present
+# zsh stack v2: manager + plugins + binaries all present
 STACK_MISSING=""
 command -v zsh >/dev/null 2>&1                     || STACK_MISSING="${STACK_MISSING} zsh"
 [[ -f "$HOME/.antidote/antidote.zsh" ]]            || STACK_MISSING="${STACK_MISSING} antidote"
