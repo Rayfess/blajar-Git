@@ -25,6 +25,24 @@ everything else under `docs/`.
 A "fix" must keep all previously passing checks green — a new failing
 signature counts as a different iteration input, not progress.
 
+## Sim & harness notes
+
+- **TTY-gating**: provision-wsl.sh enables colors only on a real terminal
+  (`[[ -t 1 ]]`), so piped/captured output in the sandbox stays plain — that is
+  what lets the assertions match message text exactly.
+- **chmod emulation**: the portainer cert permission check (700 dir / 600 key)
+  is provable only on real Debian — Git Bash emulates `chmod`, so the sandbox
+  proves the flow, not the resulting ACLs.
+- **Interop-gated checks**: the FR-18 served-cert `openssl s_client` check and
+  the Windows CA-store lookup require real interop (`wsl.exe`, `certutil.exe`);
+  the sandbox has no listener and no interop, so those items SKIP there and
+  verify only on the real machine.
+- **Path-rewrite limitation** (known): the sandbox rewrites an enumerated list
+  of absolute paths (`/etc/...`, `/usr/local/...`) into the sandbox — a
+  brand-new absolute path in provision-wsl.sh would escape it silently. Extend
+  the rewrite list in `run-sim-tests.sh` (~lines 37-41) when adding new system
+  paths.
+
 ## The battery — `verify-all.sh`
 
 | # | Check | What it catches |
@@ -39,12 +57,6 @@ signature counts as a different iteration input, not progress.
 
 First full run: PASS 7/7 in 4 fix iterations (see MILESTONE §6); the second
 consecutive run passed with zero edits — idempotent.
-
-Known limitation: the sandbox rewrites an enumerated list of absolute paths
-(`/etc/...`, `/usr/local/...`) into the sandbox; a brand-new absolute path in
-provision-wsl.sh would escape it silently. When adding new system paths to
-the provisioner, extend the rewrite list in `run-sim-tests.sh` (~lines 37-41)
-in the same change.
 
 ## Sandbox sim suite — `run-sim-tests.sh`
 

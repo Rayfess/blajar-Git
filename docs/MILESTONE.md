@@ -90,6 +90,10 @@ Bugs found only by actually running the automation (or analyzing its output):
 | `AUTO_CD`, no framework, rationalise-dot widget | User preference; rationalise-dot (bindkey `.`) replaces manydots-magic as an inline widget — same `...` ancestor navigation without the external plugin's zle-wrap ordering quirks |
 | zsh stack binaries via pinned .deb/tarball | patina `1.12.0` and zoxide `0.10.0` ship .debs → dpkg-managed, skip-if-installed via the same `dpkg -s` pattern as apt packages; atuin `v18.24.8` via release tarball downloaded to file (never `curl \| sh`, extending the download-to-file rule); zoxide is not in bookworm repos; fzf comes from apt (0.38.0) |
 | wsl-setup.ps1 v3: reviewed rewrite adopted (Nov 28) | External review found comment bloat, stage-progress over-engineering, and a PSUseApprovedVerbs warning (`Clean-WslOutput` - "Clean" is not an approved verb). Adopted the reviewed structure with three corrections caught in review: (1) `[Parameter(ValueFromRemainingArguments)]` makes Invoke-Wsl an ADVANCED function which silently swallows single-dash tokens at call sites (`-d` vanished → wsl.exe launched an interactive session and hung) — probe-proven with an argv-echo; fix = simple function + splatted-array call sites; (2) the POSIX-escape replacement doubled the backslash — fix = literal `String.Replace`; (3) renames to approved verbs (`Format-WslOutput`, `Convert-PosixSingleQuote`). The `id -un` call site is live-verified against real wsl.exe |
+| provision-wsl.sh conciseness pass + PS1 parity (Nov 29) | Comment blocks slimmed to ≤2-line whys (PATH scrub, pin rule, FR-16 flags, .zshrc patina note); helpers consolidated into one section (`inv`, `run_docker` family, `write_owned`, `status`); `INV_STAGE` global removed (`inv` takes the stage as an argument — also fixes stale stage hints: ddev now FR-13); `create_portainer` takes mounts/flags as args. Progress machinery dropped for PS1 parity: no `[n/13]`/bar/%/timing, and the pause went with it — `--pause`/`-Pause` removed on both sides, PRD FR-17 reworded. Battery doc-lint blocks the pause's return |
+| Docs synced to code (Nov 29) | Exhaustive essential-features audit first (102/102 present — see §6), then the PRD caught up to deliberate script behavior: patina activated directly (not via smartcache — bug #9), Branch 3 refs → install branch, PS 5.1 quirk mechanism reworded (no cmd /c), capability-warning wording matches FR-04, port-9000 claim dropped (HTTPS-only), `--list --quiet`, PROFILE=/dev/null + ca-certificates documented, hostAddressLoopback declared in FR-03/Product Rules/AC, FR-03 "reports the written path" |
+| `.zshrc` marker system removed — script-owned file (Nov 29, user edit completed) | The user began stripping the `zcode-managed` markers manually and added a PROMPT + aliases; the pass completed it: `~/.zshrc` is fully script-owned (rewritten from the canonical template when content differs, timestamped backup on every rewrite — same model as `.wslconfig`). Rationale: the marker bookkeeping duplicated what `task_start`/content-equality already provide. Trade-off declared: user edits outside the template no longer survive reruns in the live file — they are preserved in the timestamped backups. Also fixed in the user's added block: `alias l='ls -CF` was missing its closing quote (zsh parse error on every startup). Battery doc-lint blocks the markers' return |
+| `run_docker` sg quoting caveat (Nov 29) | `sg docker -c "$(printf '%q ' docker "$@")"` survives exactly one shell evaluation for simple arg shapes (paths, flags, image names) — keep run_docker arguments free of newlines and `=`-complex values, or extend the quoting deliberately. The session-groups vs database subtlety is ledger bug #6 |
 | swap=1GB (owner-adjusted from doc-exact 4GB) | Storage-saving adjustment, declared in PRD |
 | TTY-gated colors (`-t 1`) | Piped/captured output (tests, logs) stays plain so assertions never break |
 | Skip-if-installed everywhere | Rerun-safe; partial failures resume without reinstalling |
@@ -101,14 +105,20 @@ Bugs found only by actually running the automation (or analyzing its output):
 
 ## 6. Validation Status
 
-- Offline sandbox suite (`run-sim-tests.sh`, 5 scenarios): **35/35 PASS** —
+- Offline sandbox suite (`run-sim-tests.sh`, 5 scenarios): **39/39 PASS** —
   fresh, rerun/idempotency (no portainer recreate, no zsh-stack re-downloads),
   escape-hatches (`--no-upgrade --skip-ca-import`), non-Debian abort, systemd
   restart gate; zsh stack v2 asserts (patina/atuin/zoxide pinned installs,
-  antidote loads in `.zshrc`, no v1 source lines). Plus one-off heal checks:
+  antidote loads in `.zshrc`, no v1 source lines, patina direct-eval,
+  PROFILE=/dev/null, PATH scrub, exact pinned URLs). Plus one-off heal checks:
   a portainer container seeded with the cert mount but no flags is recreated
   with them, and a v1-managed `.zshrc` (old block + clones) is migrated to
   the v2 block with a backup.
+- **Essential-features matrix (Nov 29)**: 102/102 items grep-verified present
+  across both scripts (Windows prep 34, provisioner 61, launch chain 7:
+  mkcert CA → Debian NSS → Windows Trusted Root → cert pair →
+  `--sslcert/--sslkey` → 9443 loopback → DDEV/zsh stack). No essential left
+  behind. Persisted as the audit basis for the doc-sync.
 - PowerShell component tests: PASS count tracked dynamically by the sim suite
   (UTF-16 cleaning, path mapping, single-distro, Debian-only validation,
   FR-04 thresholds, `.wslconfig` keys incl. hostAddressLoopback; the WSLENV

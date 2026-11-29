@@ -69,7 +69,7 @@ and the real-run bug ledger in [docs/MILESTONE.md](docs/MILESTONE.md).
      (containment: the Linux phase runs inside Debian)
 
 4. Enter the **sudo password once**; provisioning runs unattended
-   (13 tasks, 5-second pause each) and ends with a PASS/FAIL status report.
+   (13 tasks) and ends with a PASS/FAIL status report.
 
 ### How It Works
 
@@ -107,7 +107,6 @@ prints the exact commands.
 | `-NoUpgrade` | skip the default full base upgrade (speed-first rerun) |
 | `-SkipCaImport` | skip importing the mkcert CA into Windows |
 | `-Log <file>` | tee the full provisioning transcript to a file (forensics) |
-| `-Pause <seconds>` | change the per-task pause (default 5) |
 
 ### Notes
 
@@ -136,7 +135,7 @@ docker ps                        # daemon reachable, containers listed
 ls ~/.antidote                   # antidote plugin manager (pinned clone)
 cat ~/.zsh_plugins.txt           # main bundle pins (smartcache/fzf-tab/autosuggestions)
 zsh-patina --version && atuin --version && zoxide --version && fzf --version
-grep -c zcode-managed ~/.zshrc   # managed block present (2 = ok)
+grep -c "antidote load" ~/.zshrc   # stack wiring present (2 = ok)
 ```
 
 … and from Windows (Portainer reachable — no TLS warning: the cert on 9443 is
@@ -329,20 +328,22 @@ nvm, the zsh plugin pins, and the zsh stack binaries are pinned
 
 ### zsh stack — what loads, in what order
 
-No framework. `~/.zshrc` carries one automation-managed block (content outside
-the `zcode-managed` markers is never touched). Load order inside it:
+No framework. `~/.zshrc` is fully script-owned: it is rewritten from the
+canonical template whenever its content differs (previous file backed up with
+a timestamp). Load order inside it:
 
-1. PATH (`~/.local/bin`, `~/.atuin/bin`, `~/.bun/bin`) + history settings + nvm
+1. PATH (`~/.local/bin`, `~/.atuin/bin`, `~/.bun/bin`) + prompt & aliases + history settings + nvm
 2. `antidote load ~/.zsh_plugins_fpath.txt` — zsh-completions registers fpath **before** compinit
 3. `compinit -C` (cached; skipped security audit is a documented tradeoff)
 4. `antidote load` — smartcache → fzf-tab → autosuggestions (fzf-tab requires post-compinit, per its README)
 5. Navigation: AUTO_CD + rationalise-dot widget, zoxide via smartcache
 6. History: native up/down prefix search + atuin on Ctrl-R only (`--disable-up-arrow`)
-7. `zsh-patina activate` via smartcache — highlighting, activated last
+7. `zsh-patina activate` applied directly — highlighting, activated last (NOT via smartcache: it mangles multi-line output)
 
-Migrating from an older install: rerun the installer — it swaps the managed
-block (backing up `~/.zshrc` first), deletes the v1 `~/.zsh/plugins/*` clones,
-and pre-warms antidote so the printed startup time is steady-state.
+Migrating from an older install: rerun the installer — it rewrites `~/.zshrc`
+from the canonical template (backing up the previous file first), deletes the
+v1 `~/.zsh/plugins/*` clones, and pre-warms antidote so the printed startup
+time is steady-state.
 
 ## Appendix
 
