@@ -17,9 +17,6 @@
 .PARAMETER Log
     Forward --log <linux-path> to provision-wsl.sh.
 
-.PARAMETER Pause
-    Forward --pause <seconds> to provision-wsl.sh. Default: 5.
-
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File wsl-setup.ps1
 #>
@@ -27,8 +24,7 @@
 param(
     [switch]$NoUpgrade,
     [switch]$SkipCaImport,
-    [string]$Log,
-    [int]$Pause = 5
+    [string]$Log
 )
 
 $ErrorActionPreference = 'Stop'
@@ -258,7 +254,6 @@ hostAddressLoopback=true
     if ($NoUpgrade)    { $flags += '--no-upgrade' }
     if ($SkipCaImport) { $flags += '--skip-ca-import' }
     if ($Log)          { $flags += "--log '$(Convert-PosixSingleQuote (Convert-To-LinuxPath $Log))'" }
-    $flags += "--pause $Pause"
 
     $userOut = Invoke-Wsl @('-d', $distro, '-e', 'id', '-un')
     $defaultUser = if ($LASTEXITCODE -eq 0) { Format-WslOutput $userOut | Select-Object -First 1 } else { $null }

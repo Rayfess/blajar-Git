@@ -2,7 +2,7 @@
 # provision-wsl.sh - Linux side of the WSL2 + DDEV setup automation.
 #
 # Run inside WSL (see wsl-setup.ps1's printed handoff guide):
-#     bash provision-wsl.sh [--no-upgrade] [--skip-ca-import] [--log F] [--pause N]
+#     bash provision-wsl.sh [--no-upgrade] [--skip-ca-import] [--log F]
 #
 # Unattended after ONE sudo password prompt (timestamp kept alive).
 # Fail fast on the first failed step (set -euo pipefail).
@@ -12,59 +12,41 @@ set -euo pipefail
 # resolve it once so set -u cannot abort later tasks.
 USER="${USER:-$(id -un)}"
 
-# Windows-PATH scrub: wsl.conf's appendWindowsPath=false only applies to the
-# NEXT session (written by the wsl.conf stage, applied by the final
-# wsl --shutdown). During THIS run the Windows PATH is still appended, so
-# Windows node/npm/code resolve first and poison tool detection - real-run
-# bug #10: nvm's installer listed C:\Users\...\AppData\Roaming\npm globals
-# and a Windows `node` could satisfy the "already installed" check. Every
-# interop call in this script (certutil.exe, wsl.exe) uses an absolute
-# /mnt/c/... path, so dropping the /mnt/* entries is safe.
+# Windows-PATH scrub: appendWindowsPath=false applies only after the final
+# wsl --shutdown, so Windows node/npm still shadow tool detection during this run.
 if [[ "$PATH" == */mnt/* ]]; then
     PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v -e '^/mnt/' -e '^$' | paste -sd:)"
     export PATH
 fi
 
-# ---- output colors: one distinct color per message type, consistent with the
-# ---- Windows phase (pwsh). Defined FIRST - the flag parser and root guard
-# below use C_FAIL, and set -u would abort on an unknown flag if they were not
-# defined yet (audit #1). Enabled only on a real terminal (-t 1); piped or
-# captured output (tests, logs) stays plain so assertions never break.
+# Colors, TTY-gated: piped output stays plain (sim assertions hold)
 if [[ -t 1 ]]; then
-    C_STAGE=$'\e[1;36m'    # process/stage header      - bold cyan
-    C_OK=$'\e[0;32m'       # success                   - green
-    C_CHG=$'\e[0;35m'      # change made               - magenta
-    C_ABSENT=$'\e[0;34m'   # pending (not installed)   - blue
-    C_SANITIZE=$'\e[0;93m' # docs sanitizer loop       - bright yellow
-    C_SKIP=$'\e[0;90m'     # skipped (already present) - gray
-    C_WARN=$'\e[0;33m'     # warning                   - yellow
-    C_FAIL=$'\e[1;31m'     # error/abort               - bold red
-    C_BAR=$'\e[0;90m'      # progress/footer structure - gray
+    C_STAGE=$'\e[1;36m'   # stage headers - cyan
+    C_OK=$'\e[0;32m'      # success - green
+    C_CHG=$'\e[0;35m'     # change made - magenta
+    C_SKIP=$'\e[0;90m'    # skipped/absent info - gray
+    C_WARN=$'\e[0;33m'    # warning - yellow
+    C_FAIL=$'\e[1;31m'    # error/abort - red
     C_RESET=$'\e[0m'
 else
-    C_STAGE=''; C_OK=''; C_CHG=''; C_ABSENT=''; C_SANITIZE=''; C_SKIP=''; C_WARN=''; C_FAIL=''; C_BAR=''; C_RESET=''
+    C_STAGE=''; C_OK=''; C_CHG=''; C_SKIP=''; C_WARN=''; C_FAIL=''; C_RESET=''
 fi
 
 # ---------------------------------------------------------------- flags ----
 UPGRADE=1
 SKIP_CA=0
 LOG_FILE=""
-PAUSE=5
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --no-upgrade)           UPGRADE=0 ;;
         --skip-ca-import)       SKIP_CA=1 ;;
         --log)                  LOG_FILE="${2:?--log needs a file path}"; shift ;;
-        --pause)                PAUSE="${2:?--pause needs a value}"; shift ;;
         *) echo "${C_FAIL}[ABORT] Unknown flag: $1${C_RESET}" >&2; exit 2 ;;
     esac
     shift
 done
 
-# --------------------------------------------- root guard (best practice) --
-# Everything here must run as the normal WSL user: tool installs (bun, zsh
-# plugins) must land in YOUR home, and 'usermod -aG docker' must target YOUR
-# user. The script elevates via sudo only where required.
+# Installs must land in the real user's home; sudo only where required.
 if [[ $EUID -eq 0 ]]; then
     echo "${C_FAIL}[ABORT] Running as root is not supported. Run as your normal WSL user.${C_RESET}" >&2
     echo "        (Installs would land in /root and 'usermod' would target the wrong user.)" >&2
@@ -74,87 +56,82 @@ if [[ $EUID -eq 0 ]]; then
     exit 1
 fi
 
-# --------------------------------------------- configuration & references --
-# PIN RULE (uniform): every *_REF / *_VERSION below holds the LITERAL upstream
-# git tag exactly as the releases page shows it - never add or strip a 'v'
-# prefix here. Tag conventions differ per repo (noted per line); every pinned
-# release URL is HEAD-checked by the verify-all battery (check 3; see
-# docs/verification-loop.md - the suite lives in %TEMP%\wsl-tests), so a wrong
-# prefix fails the battery instead of a real run (real-run bug #8 class).
-NVM_VERSION="v0.40.3"   # pinned nvm release (tags v-prefixed); verify before bumping:
-                        # https://github.com/nvm-sh/nvm/releases
-                        # Node.js itself tracks current LTS via 'nvm install --lts'
-MKCERT_VERSION="v1.4.4"   # pinned upstream release (tags v-prefixed); verify before bumping:
-                          # https://github.com/FiloSottile/mkcert/releases
-# zsh stack v2: plugins are antidote-managed (pinned via branch:/pin: annotations
-# in ~/.zsh_plugins*.txt below); binaries come from pinned GitHub releases (.deb
-# or tarball - never an install script). Pinning is a supply-chain control; all
-# refs below were resolved via git ls-remote / the GitHub releases API. Bumping
-# a pin is a deliberate script edit.
-ANTIDOTE_REF="v2.3.0"                  # github.com/mattmc3/antidote (tags v-prefixed)
-ZSH_SMARTCACHE_SHA="54aba13a6824e212992fd754c598c9e9acd259a3"   # github.com/QuarticCat/zsh-smartcache (no tags upstream -> antidote pin: full SHA)
-FZF_TAB_REF="v1.3.0"                   # github.com/Aloxaf/fzf-tab (tags v-prefixed)
-ZSH_AUTOSUGGESTIONS_REF="v0.7.1"       # github.com/zsh-users/zsh-autosuggestions (tags ARE v-prefixed)
-ZSH_COMPLETIONS_REF="0.36.0"           # github.com/zsh-users/zsh-completions (tags are NOT v-prefixed)
-ZSH_PATINA_VERSION="1.12.0"            # github.com/michel-kraemer/zsh-patina (tag has NO v-prefix - real-run bug #8; .deb: zsh-patina_<ver>_<arch>.deb; binary supports --version - verified on first real run)
-ATUIN_VERSION="v18.24.8"               # github.com/atuinsh/atuin (tags v-prefixed; tarball asset: atuin-<target>.tar.gz - no version in the asset NAME)
-ZOXIDE_VERSION="v0.10.0"               # github.com/ajeetdsouza/zoxide (tags v-prefixed; .deb asset: zoxide_<ver-without-v>-1_<arch>.deb - the '-1' is the upstream Debian revision, part of the asset name; not in bookworm repos)
-# Source references (official docs):
-#   Docker CE install : https://docs.docker.com/engine/install/debian/
-#   DDEV              : https://docs.ddev.com/ (install script: ddev.com/install.sh)
-#   bun               : https://bun.sh/docs/installation (its installer needs unzip)
-#   nvm (Node.js)     : https://github.com/nvm-sh/nvm (pinned release above)
-#   mkcert            : https://github.com/FiloSottile/mkcert
-#   Portainer CE      : https://docs.portainer.io/start/install-ce/server/docker
-#   zsh stack         : https://github.com/mattmc3/antidote + plugins (see pins above);
-#                       load-order docs: Aloxaf/fzf-tab README (post-compinit, pre-widget-plugins)
+# --------------------------------- configuration & references --------------
+# Pinned upstream versions - bump deliberately; verify-all HEAD-checks the URLs.
+NVM_VERSION="v0.40.3"
+MKCERT_VERSION="v1.4.4"
+ANTIDOTE_REF="v2.3.0"
+ZSH_SMARTCACHE_SHA="54aba13a6824e212992fd754c598c9e9acd259a3"
+FZF_TAB_REF="v1.3.0"
+ZSH_AUTOSUGGESTIONS_REF="v0.7.1"
+ZSH_COMPLETIONS_REF="0.36.0"
+ZSH_PATINA_VERSION="1.12.0"
+ATUIN_VERSION="v18.24.8"
+ZOXIDE_VERSION="v0.10.0"
 
-# ------------------------------------------------- presentation (FR-17) ----
-TOTAL=13   # task count (FR-05..FR-18) - bump when adding a task or the % breaks
-BAR_W=26   # progress bar width in chars - mirrored in wsl-setup.ps1, keep in sync
-CURRENT=0
+# ------------------------------------------------------- presentation ------
 RUN_START_TS=$SECONDS
-TASK_START_TS=0
-TASK_CHG=0
-# --log F: tee the entire transcript to a file (post-mortem forensics). Started
-# AFTER the color decision so a colored console keeps its colors.
+# --log F: tee the whole transcript to a file (after colors so a colored console stays colored).
 if [[ -n "$LOG_FILE" ]]; then
     mkdir -p "$(dirname "$LOG_FILE")"
     exec > >(tee -a "$LOG_FILE") 2>&1
     echo "transcript logging enabled: $LOG_FILE"
 fi
 fmt_time(){ local s="$1"; printf '%dm%02ds' $(( s / 60 )) $(( s % 60 )); }
-progress_bar(){ local done_n="$1"; local filled=$(( BAR_W * done_n / TOTAL )); \
-  printf '%*s' "$filled" '' | tr ' ' '#'; printf '%*s' "$(( BAR_W - filled ))" '' | tr ' ' '-'; }
-task_start() { # $1 FR id, $2 title, $3 description
-    CURRENT=$((CURRENT + 1))
-    TASK_START_TS=$SECONDS
-    TASK_CHG=0
+task_start() { # $1 title, $2 description
     echo ""
-    echo "${C_STAGE}==================================================================${C_RESET}"
-    echo "${C_STAGE}[$CURRENT/$TOTAL] $1 - $2${C_RESET}"
-    echo "${C_STAGE}------------------------------------------------------------------${C_RESET}"
-    echo "$3"
-}
-task_end() {
-    local took=$(( SECONDS - TASK_START_TS ))
-    local elapsed=$(( SECONDS - RUN_START_TS ))
-    local pct=$(( CURRENT * 100 / TOTAL ))
-    if [[ $TASK_CHG -eq 0 ]]; then
-        echo "${C_BAR}--- stage completed: nothing to do (all present) | took $(fmt_time "$took") | [$(progress_bar "$CURRENT")] ${pct}% | run elapsed $(fmt_time "$elapsed") ---${C_RESET}"
-    else
-        echo "${C_BAR}--- stage completed: $TASK_CHG change(s) | took $(fmt_time "$took") | [$(progress_bar "$CURRENT")] ${pct}% | run elapsed $(fmt_time "$elapsed") ---${C_RESET}"
-    fi
-    sleep "$PAUSE"
+    echo "${C_STAGE}=== $1 ===${C_RESET}"
+    echo "$2"
 }
 
 ok()   { echo "  ${C_OK}[OK]${C_RESET}   $*"; }
-chg()  { echo "  ${C_CHG}[CHG]${C_RESET}  $*"; TASK_CHG=$((TASK_CHG + 1)); }
+chg()  { echo "  ${C_CHG}[CHG]${C_RESET}  $*"; }
 skip() { echo "  ${C_SKIP}[SKIP]${C_RESET} $*"; }
 warn() { echo "  ${C_WARN}[WARN]${C_RESET} $*"; }
 die()  { echo "  ${C_FAIL}[ABORT]${C_RESET} $*" >&2; exit 1; }
-ab()   { echo "  ${C_ABSENT}[ABSENT]${C_RESET} $*"; }
-san()  { echo "  ${C_SANITIZE}[SANITIZE]${C_RESET} $*"; }
+ab()   { echo "  ${C_SKIP}[ABSENT]${C_RESET} $*"; }
+san()  { echo "  ${C_SKIP}[SANITIZE]${C_RESET} $*"; }
+
+# ------------------------------------------------------- shared helpers ----
+inv() { # label, stage, binary, [version args...] - reports installed-or-queued
+    local label="$1" stage="$2" binname="$3"; shift 3
+    if c="$(command -v "$binname" 2>/dev/null)"; then
+        local v
+        v=$("$binname" "${@:---version}" 2>/dev/null | head -n1 || true)
+        ok "$label: $c ${v:+[$v]}"
+    else
+        ab "$label: not installed (queued for installation in $stage)"
+    fi
+}
+run_docker() {
+    # id -nG reads the group DATABASE (usermod already updated it); the socket
+    # follows the SESSION's groups, which refresh only on re-login - hence sg.
+    if id -nG 2>/dev/null | grep -qw docker; then
+        docker "$@"
+    else
+        # %q quoting survives one sg -c evaluation for our simple arg shapes.
+        sg docker -c "$(printf '%q ' docker "$@")"
+    fi
+}
+# docker name filters are substring matches - match portainer exactly
+portainer_exists() {
+    run_docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx portainer
+}
+portainer_state() {
+    run_docker ps -a --format '{{.Names}} {{.State}}' 2>/dev/null | awk '$1 == "portainer" { print $2 }'
+}
+write_owned() { # path, content - no [CHG] churn on rerun when content is identical
+    local f="$1" content="$2"
+    if [[ -f "$f" && "$(cat "$f")" == "$content" ]]; then
+        skip "$(basename "$f") unchanged"
+    else
+        printf '%s\n' "$content" > "$f"
+        chg "wrote $(basename "$f")"
+    fi
+}
+status() { # name, 0=pass|1=fail, detail
+    if [[ "$2" == "0" ]]; then echo "  ${C_OK}[PASS]${C_RESET} $1: $3"; else echo "  ${C_FAIL}[FAIL]${C_RESET} $1: $3"; FAIL=1; fi
+}
 
 # --------------------------------- sudo keepalive (one prompt, kept alive) -
 SUDO_KEEPALIVE_PID=""
@@ -165,10 +142,8 @@ keep_sudo_alive() { while true; do sudo -n true 2>/dev/null || return; sleep 55;
 keep_sudo_alive &
 SUDO_KEEPALIVE_PID=$!
 
-# ---------------------- package manager (Debian-only: apt) ------------------
-# ============================================================ FR-05 ========
-task_start "FR-05" "Inventory & preflight" \
-    "Detect distro/systemd; report what is already installed. Nothing is reinstalled."
+task_start "Inventory & preflight" \
+    "Detect distro/systemd; report installed tools. Nothing is reinstalled."
 
 if [[ ! -r /etc/os-release ]]; then
     die "/etc/os-release not readable - unsupported distro"
@@ -196,89 +171,49 @@ SYSTEMD_ACTIVE=0
 if [[ "$(ps -p 1 -o comm=)" == "systemd" ]]; then
     SYSTEMD_ACTIVE=1
 fi
-if [[ "$SYSTEMD_ACTIVE" == "1" ]]; then ok "systemd: active"; else warn "systemd: NOT active (FR-06 will gate)"; fi
+if [[ "$SYSTEMD_ACTIVE" == "1" ]]; then ok "systemd: active"; else warn "systemd: NOT active (the /etc/wsl.conf stage will gate on this)"; fi
 
-inv() { # label, binary, [version args...] - 3rd+ args passed to the binary; stage hint below
-    local label="$1" binname="$2"; shift 2
-    if c="$(command -v "$binname" 2>/dev/null)"; then
-        local v
-        v=$("$binname" "${@:---version}" 2>/dev/null | head -n1 || true)
-        ok "$label: $c ${v:+[$v]}"
-    else
-        ab "$label: not installed (queued for installation in ${INV_STAGE:-FR-08+})"
-    fi
-}
-# --- docker helpers (shared by the inventory and all docker call sites) ---
-run_docker() {
-    # NOTE: 'id -nG "$USER"' reads the group DATABASE - which usermod already
-    # updated - while the CURRENT session's process groups (what the socket
-    # permission actually follows) only refresh on a new login. Check the
-    # session groups instead, then fall back to sg when not yet applied.
-    if id -nG 2>/dev/null | grep -qw docker; then
-        docker "$@"
-    else
-        # %q quoting survives one sg -c shell evaluation for the CURRENT simple
-        # argument shapes (paths, flags, image names). Keep run_docker args free
-        # of newlines/'=' -complex values; extend quoting deliberately if needed.
-        sg docker -c "$(printf '%q ' docker "$@")"
-    fi
-}
-# Exact-name matching: docker's 'name=' filter is a SUBSTRING match, which can
-# hit unrelated containers (e.g. 'my-portainer-test'). Match names precisely.
-portainer_exists() {
-    run_docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx portainer
-}
-portainer_state() {
-    run_docker ps -a --format '{{.Names}} {{.State}}' 2>/dev/null | awk '$1 == "portainer" { print $2 }'
-}
-inv docker docker --version
-inv ddev   ddev -v
-inv git    git --version
+inv docker "Docker CE" docker --version
+inv ddev   "DDEV" ddev -v
+inv git    "Development tools" git --version
 # node/npm come from nvm (~/.nvm) - load it in-session to report versions
 if [[ -s "$HOME/.nvm/nvm.sh" ]]; then
     . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1 || true
     if command -v node >/dev/null 2>&1; then
         ok "node: $(node --version) (npm $(npm --version)) via nvm"
     else
-        ab "node: nvm present but no Node version installed yet (FR-08 installs LTS)"
+        ab "node: nvm present but no Node version installed yet (Node.js is installed later in this run)"
     fi
 else
     ab "node/npm: not installed (nvm is the install path)"
 fi
-inv zsh    zsh --version
-inv curl   curl --version
-inv fzf    fzf --version
-# zsh stack v2 binaries: atuin lives outside PATH (~/.atuin/bin) until a session
-# adds it - check the file too, same pattern as bun below
+inv zsh    "Development tools" zsh --version
+inv curl   "Development tools" curl --version
+inv fzf    "Development tools" fzf --version
+# atuin lives outside PATH (~/.atuin/bin) - check the file too, same pattern as bun
 if c="$(command -v atuin 2>/dev/null)" || [[ -x "$HOME/.atuin/bin/atuin" ]]; then
     ATUIN_BIN="${c:-$HOME/.atuin/bin/atuin}"
     ok "atuin: $ATUIN_BIN [$("$ATUIN_BIN" --version 2>/dev/null | head -n1)]"
 else
-    ab "atuin: not installed (queued for installation in FR-09)"
+    ab "atuin: not installed (queued for installation in the zsh-setup stage)"
 fi
-INV_STAGE="FR-09"
-inv zoxide     zoxide --version
-inv zsh-patina zsh-patina --version
-INV_STAGE=""
+inv zoxide     "Shell setup (zsh)" zoxide --version
+inv zsh-patina "Shell setup (zsh)" zsh-patina --version
 # bun lives outside PATH (~/.bun/bin) until a session adds it - check the file too
 if c="$(command -v bun 2>/dev/null)" || [[ -x "$HOME/.bun/bin/bun" ]]; then
     BUN_BIN="${c:-$HOME/.bun/bin/bun}"
     ok "bun: $BUN_BIN [$("$BUN_BIN" --version)]"
 else
-    ab "bun: not installed (queued for installation in FR-08)"
+    ab "bun: not installed (queued for installation in the tools stage)"
 fi
-INV_STAGE="FR-14"
-inv mkcert mkcert --version
-INV_STAGE=""
+inv mkcert "mkcert" mkcert --version
 if command -v docker >/dev/null 2>&1; then
     PT="$(portainer_state 2>/dev/null || true)"
-    if [[ -n "$PT" ]]; then ok "portainer container: $PT"; else ab "portainer container: not present (created in FR-16)"; fi
+    if [[ -n "$PT" ]]; then ok "portainer container: $PT"; else ab "portainer container: not present (created later in this run)"; fi
 fi
-task_end
 
-# ============================================================ FR-06 ========
-task_start "FR-06" "/etc/wsl.conf" \
-    "Write the documented wsl.conf (systemd, interop appendWindowsPath=false, automount metadata)."
+task_start "/etc/wsl.conf" \
+    "Write /etc/wsl.conf (systemd, interop, automount) with backup + systemd gate."
 WCONF="/etc/wsl.conf"
 WCONF_CONTENT='[boot]
 systemd=true
@@ -315,8 +250,6 @@ if [[ "$NEEDS_WRITE" == "1" ]]; then
     chg "wrote /etc/wsl.conf"
 fi
 if [[ "$SYSTEMD_ACTIVE" != "1" ]]; then
-    # NOTE: this gate exits BEFORE task_end by design - the run stops here (no
-    # completion footer), so first-run output intentionally differs from reruns.
     echo ""
     echo "[RESTART REQUIRED] systemd is not active yet."
     echo "  1. From PowerShell run:  wsl --shutdown"
@@ -325,11 +258,9 @@ if [[ "$SYSTEMD_ACTIVE" != "1" ]]; then
     exit 0
 fi
 ok "systemd active - config in effect"
-task_end
 
-# ============================================================ FR-07 ========
-task_start "FR-07" "Package index + base upgrade" \
-    "apt-get update every run; full base upgrade by default (--no-upgrade skips it - speed-first rerun)."
+task_start "Package index + base upgrade" \
+    "apt-get update + full base upgrade (--no-upgrade skips)."
 sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
 ok "package index refreshed (apt)"
 if [[ "$UPGRADE" == "1" ]]; then
@@ -338,11 +269,9 @@ if [[ "$UPGRADE" == "1" ]]; then
 else
     skip "full base upgrade skipped (--no-upgrade)"
 fi
-task_end
 
-# ============================================================ FR-08 ========
-task_start "FR-08" "Development tools" \
-    "Install only what is missing: curl, git, zsh, fzf, unzip, xz-utils, build-essential, Node.js LTS + npm (via pinned nvm), bun (official installer)."
+task_start "Development tools" \
+    "Install missing tools (curl, git, zsh, fzf, unzip, xz-utils, build-essential) + Node LTS via nvm + bun."
 BASE_PKGS=(curl git zsh ca-certificates unzip xz-utils build-essential fzf)   # unzip: bun installer; xz-utils: nvm node tarballs; fzf: fzf-tab backend
 MISSING_PKGS=()
 for p in "${BASE_PKGS[@]}"; do
@@ -355,12 +284,9 @@ else
     skip "base packages all present"
 fi
 if [[ -s "$HOME/.nvm/nvm.sh" ]] && . "$HOME/.nvm/nvm.sh" && command -v node >/dev/null 2>&1; then
-    # nvm.sh present AND a Node version actually installed - an interrupted run
-    # can leave nvm.sh behind without Node; fall through and install in that case
+    # nvm.sh without Node = interrupted run - the conditions fall through to install
     skip "node/npm already present via nvm ($(node --version))"
 elif command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && [[ "$(command -v node)" != /mnt/* ]]; then
-    # genuine LINUX system node (a Windows node resolving under /mnt/* must
-    # never satisfy this - it would skip the nvm install path entirely)
     skip "node/npm already present ($(node --version))"
 else
     if command -v node >/dev/null 2>&1 && [[ "$(command -v node)" == /mnt/* ]]; then
@@ -368,9 +294,8 @@ else
     fi
     NVM_INSTALLER="$(mktemp)"
     curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh" -o "$NVM_INSTALLER"   # inspectable before running
-    # PROFILE=/dev/null is nvm's documented switch to skip rc-file appends -
-    # without it the installer pollutes ~/.bashrc (real-run bug #10); zsh
-    # wiring is done in the managed block instead.
+    # PROFILE=/dev/null: nvm's documented switch to skip rc-file appends;
+    # zsh wiring lives in the managed block instead.
     PROFILE=/dev/null bash "$NVM_INSTALLER"
     rm -f "$NVM_INSTALLER"
     . "$HOME/.nvm/nvm.sh"          # load nvm in this session (zsh wiring happens in the managed block)
@@ -386,11 +311,9 @@ else
     rm -f "$BUN_INSTALLER"
     chg "bun installed: $("$HOME/.bun/bin/bun" --version)"
 fi
-task_end
 
-# ============================================================ FR-09 ========
-task_start "FR-09" "Shell setup (zsh)" \
-    "No framework by policy. antidote-managed plugins (pinned via branch:/pin:), zsh-patina syntax highlighting (.deb), fzf-tab, smartcache, atuin, zoxide. Managed block in ~/.zshrc: fpath group -> compinit -> main group -> evals. Replaces the v1 plugin stack automatically."
+task_start "Shell setup (zsh)" \
+    "Install the zsh stack (antidote, patina, fzf-tab, smartcache, atuin, zoxide) and write the managed ~/.zshrc block."
 ARCH="$(dpkg --print-architecture)"   # amd64 / arm64 - matches .deb asset naming
 
 # --- antidote (plugin manager; pinned tag clone, per antidote README) ---
@@ -401,7 +324,7 @@ if [[ -d "$HOME/.antidote/.git" ]]; then
         skip "antidote already cloned ($CLONED_REF)"
         ANTIDOTE_OK=1
     else
-        # pin bump: the on-disk clone no longer matches - re-clone (audit #13)
+        # pin bump: the on-disk clone no longer matches the pin - re-clone
         warn "antidote cloned at $CLONED_REF but the pin is $ANTIDOTE_REF - re-cloning"
         rm -rf "$HOME/.antidote"
     fi
@@ -416,7 +339,7 @@ if dpkg -s zsh-patina >/dev/null 2>&1; then
     skip "zsh-patina already installed"
 else
     PATINA_DEB="$(mktemp)"
-    # NOTE: patina's release tags carry NO 'v' prefix (download/1.12.0/... not /v1.12.0/) - real-run bug #8
+    # NOTE: patina's release tags carry NO 'v' prefix (download/1.12.0/..., not /v1.12.0/)
     curl -fsSL "https://github.com/michel-kraemer/zsh-patina/releases/download/${ZSH_PATINA_VERSION}/zsh-patina_${ZSH_PATINA_VERSION}_${ARCH}.deb" -o "$PATINA_DEB"
     sudo dpkg -i "$PATINA_DEB"
     rm -f "$PATINA_DEB"
@@ -454,24 +377,7 @@ else
 fi
 
 # --- antidote plugin files (script-owned; rewritten only when content differs) ---
-# Pinning note (deliberate): bundles use branch:<tag> because antidote's own
-# man page (antidote-bundle(1)) says "Use branch: for tags or branches" and
-# git clone --branch accepts tags. A missing ref fails the antidote pre-warm
-# below loudly - there is no silent fallback to latest.
-# Two bundle files, because load order is contractual:
-#   1. .zsh_plugins_fpath.txt - BEFORE compinit: zsh-completions registers fpath.
-#   2. .zsh_plugins.txt       - AFTER compinit: fzf-tab must load post-compinit and
-#     before widget-wrapping plugins (zsh-autosuggestions), per its README.
-# smartcache is first in the main file so `smartcache eval` calls below find it.
-write_owned() { # path, content - no [CHG] churn on rerun when content is identical
-    local f="$1" content="$2"
-    if [[ -f "$f" && "$(cat "$f")" == "$content" ]]; then
-        skip "$(basename "$f") unchanged"
-    else
-        printf '%s\n' "$content" > "$f"
-        chg "wrote $(basename "$f")"
-    fi
-}
+# fpath group loads BEFORE compinit; main group AFTER (fzf-tab load-order requirement).
 write_owned "$HOME/.zsh_plugins_fpath.txt" \
 "zsh-users/zsh-completions branch:${ZSH_COMPLETIONS_REF} path:src kind:fpath"
 write_owned "$HOME/.zsh_plugins.txt" \
@@ -479,13 +385,16 @@ write_owned "$HOME/.zsh_plugins.txt" \
 Aloxaf/fzf-tab branch:${FZF_TAB_REF}
 zsh-users/zsh-autosuggestions branch:${ZSH_AUTOSUGGESTIONS_REF}"
 
-# --- ~/.zshrc: managed block, replaced wholesale when the stack changes ---
-# Content outside the >>>/<<< zcode-managed markers (user edits) is preserved.
-# The v1 block (old clones + zsh-syntax-highlighting) is migrated off by this.
+# --- ~/.zshrc: written from the canonical template (skip if identical; backup + overwrite when different) ---
 ZRC="$HOME/.zshrc"
-NEW_BLOCK="$(cat <<'ZCODE_BLOCK_EOF'
-# >>> zcode-managed (provision-wsl.sh) >>>
+NEW_BLOCK="$(cat <<'CODE_BLOCK_EOF'
 # 1. PATH & history
+
+PROMPT="%B%F{green}%n@%m%F{blue}[%1~] "
+alias ll='ls -l'
+alias la='ls -A'
+alias l='ls -CF'
+
 export PATH="$HOME/.local/bin:$HOME/.atuin/bin:$HOME/.bun/bin:$PATH"
 HISTFILE="${ZDOTDIR:-$HOME}/.zsh_history"
 HISTSIZE=50000
@@ -537,35 +446,19 @@ bindkey '^[[B' down-line-or-beginning-search
 bindkey '^[OB' down-line-or-beginning-search
 smartcache eval atuin init zsh --disable-up-arrow
 
-# 8. Syntax highlighting - zsh-patina (replaces zsh-syntax-highlighting), activated last.
-# NOT routed through smartcache: it handles command output unquoted
-# (eval $output, printf '%s' $output >| $cache), which word-splits patina's
-# multi-line activate script - a cache refresh then leaves NO highlighting
-# (real-run bug #9). patina's activate eval is cheap by design (the Rust
-# daemon does the work), so caching it buys nothing.
+# 8. Syntax highlighting - zsh-patina, activated last (NOT via smartcache: it mangles multi-line output)
 command -v zsh-patina >/dev/null 2>&1 && eval "$(zsh-patina activate)"
-# <<< zcode-managed <<<
-ZCODE_BLOCK_EOF
+CODE_BLOCK_EOF
 )"
-if grep -q '^# >>> zcode-managed' "$ZRC" 2>/dev/null; then
-    OLD_BLOCK="$(sed -n '/^# >>> zcode-managed/,/^# <<< zcode-managed/p' "$ZRC")"
-    if [[ "$OLD_BLOCK" == "$NEW_BLOCK" ]]; then
-        skip ".zshrc managed block unchanged"
-    else
-        cp "$ZRC" "$ZRC.bak-$(date +%Y%m%d-%H%M%S)"
-        sed -i '/^# >>> zcode-managed/,/^# <<< zcode-managed/d' "$ZRC"
-        [[ -n "$(tail -c1 "$ZRC")" ]] && echo >> "$ZRC"   # block must start on its own line
-        printf '%s\n' "$NEW_BLOCK" >> "$ZRC"
-        chg "replaced .zshrc managed block (v1 stack migrated off; previous file backed up)"
-    fi
+if [[ -f "$ZRC" ]] && [[ "$(cat "$ZRC")" == "$NEW_BLOCK" ]]; then
+    skip ".zshrc unchanged"
 else
     if [[ -f "$ZRC" ]]; then
         cp "$ZRC" "$ZRC.bak-$(date +%Y%m%d-%H%M%S)"
         chg "backed up existing .zshrc"
-        [[ -n "$(tail -c1 "$ZRC")" ]] && echo >> "$ZRC"   # block must start on its own line
     fi
-    printf '%s\n' "$NEW_BLOCK" >> "$ZRC"
-    chg "appended managed block to ~/.zshrc"
+    printf '%s\n' "$NEW_BLOCK" > "$ZRC"
+    chg "wrote ~/.zshrc"
 fi
 
 # --- migrate off the v1 stack (old clones are replaced by antidote management) ---
@@ -579,8 +472,7 @@ if rmdir "$HOME/.zsh/plugins" "$HOME/.zsh" 2>/dev/null; then
     chg "removed empty ~/.zsh tree"
 fi
 
-# --- pre-warm antidote (clones the pinned plugins, builds the static load file)
-# so the startup measurement below reflects steady state, not first-run downloads ---
+# --- pre-warm antidote so the startup measurement reflects steady state ---
 if [[ -f "$HOME/.antidote/antidote.zsh" ]]; then
     if zsh -c 'source "$HOME/.antidote/antidote.zsh"; antidote load' >/dev/null 2>&1; then
         ok "antidote plugins loaded (pre-warm)"
@@ -601,11 +493,9 @@ TIMEFORMAT='%3R'
 STARTUP_S=$( { time zsh -i -c exit >/dev/null 2>&1; } 2>&1 || true )
 STARTUP_MS=$(awk -v s="$STARTUP_S" 'BEGIN{printf "%d", s*1000}')
 ok "interactive zsh startup: ${STARTUP_MS} ms (soft target < 150 ms; first run builds the completion cache)"
-task_end
 
-# ============================================================ FR-10 ========
-task_start "FR-10" "Cleanup conflicting providers" \
-    "Official Docker docs (verbatim): run the removal loop unconditionally; apt tolerates absent packages ('not installed, so not removed')."
+task_start "Cleanup conflicting providers" \
+    "Remove Docker-conflicting packages (Docker docs loop)."
 CONFLICTS=(docker.io docker-doc docker-compose docker-compose-v2 podman-docker containerd runc)
 for p in "${CONFLICTS[@]}"; do
     if dpkg -s "$p" >/dev/null 2>&1; then
@@ -615,11 +505,9 @@ for p in "${CONFLICTS[@]}"; do
         san "$p: absent - nothing to remove (docs loop ran regardless)"
     fi
 done
-task_end
 
-# ============================================================ FR-11 ========
-task_start "FR-11" "Docker CE" \
-    "Official deb822 apt repository keyed by VERSION_CODENAME, docker group, enable + start service."
+task_start "Docker CE" \
+    "Install Docker CE from the official deb822 repo, add the docker group, start the service."
 if command -v docker >/dev/null 2>&1; then
     ok "docker already installed: $(docker --version)"
 else
@@ -650,11 +538,9 @@ else
 fi
 sudo systemctl enable --now docker >/dev/null 2>&1 || sudo systemctl restart docker >/dev/null
 ok "docker service: $(sudo systemctl is-active docker)"
-task_end
 
-# ============================================================ FR-12 ========
-task_start "FR-12" "Docker verification" \
-    "docker run hello-world without sudo (group applied in-session via sg docker)."
+task_start "Docker verification" \
+    "Verify docker: run hello-world without sudo."
 if sudo docker image inspect hello-world >/dev/null 2>&1; then
     skip "hello-world image already present (verified previously)"
 else
@@ -662,11 +548,9 @@ else
     run_docker run hello-world | sed 's/^/    /'
     ok "hello-world ran without sudo"
 fi
-task_end
 
-# ============================================================ FR-13 ========
-task_start "FR-13" "DDEV" \
-    "Official install script, latest stable (declared latest policy)."
+task_start "DDEV" \
+    "Install DDEV (official installer)."
 if command -v ddev >/dev/null 2>&1; then
     ok "ddev already installed: $(ddev -v)"
 else
@@ -676,11 +560,9 @@ else
     rm -f "$DDEV_INSTALLER"
     chg "ddev installed: $(ddev -v)"
 fi
-task_end
 
-# ============================================================ FR-14 ========
-task_start "FR-14" "mkcert" \
-    "Local CA for *.ddev.site HTTPS; distro NSS tools (libnss3-tools / nss-tools); mkcert -install."
+task_start "mkcert" \
+    "Install mkcert + libnss3-tools and register the local CA."
 NSS_PKG="libnss3-tools"
 if ! dpkg -s "$NSS_PKG" >/dev/null 2>&1; then
     sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$NSS_PKG"
@@ -707,11 +589,9 @@ if [[ ! -f "$(mkcert -CAROOT)/rootCA.pem" ]]; then
 else
     ok "mkcert CA already installed ($(mkcert -CAROOT))"
 fi
-task_end
 
-# ============================================================ FR-15 ========
-task_start "FR-15" "Import CA to Windows" \
-    "Windows current-user Trusted Root via certutil.exe (WSL interop) so the Windows browser trusts *.ddev.site."
+task_start "Import CA to Windows" \
+    "Import the mkcert CA into Windows (certutil, current-user store)."
 if [[ "$SKIP_CA" == "1" ]]; then
     skip "CA import skipped (--skip-ca-import)"
 else
@@ -737,11 +617,9 @@ else
         fi
     fi
 fi
-task_end
 
-# ============================================================ FR-16 ========
-task_start "FR-16" "Portainer" \
-    "GUI for Docker on https://127.0.0.1:9443 (container name: portainer, restart=always). Serves a mkcert-signed TLS cert for localhost/127.0.0.1 via --sslcert/--sslkey (CA trusted on Windows via FR-15) - no browser warning. HTTP fallback on port 9000. Certs live in a persistent dir - /tmp is wiped on VM boot."
+task_start "Portainer" \
+    "Deploy Portainer on https://127.0.0.1:9443 with a mkcert TLS cert (loopback-only)."
 TLS_DIR="$HOME/.local/share/portainer-tls"   # persistent ext4 - /tmp is wiped on VM boot (Debian tmpfiles.d)
 mkdir -p "$TLS_DIR" && chmod 700 "$TLS_DIR" 2>/dev/null || true   # chmod may no-op on Windows ACL emulation (Git Bash)
 CERT_OK=0
@@ -753,11 +631,10 @@ if command -v mkcert >/dev/null 2>&1 && [[ -f "$(mkcert -CAROOT)/rootCA.pem" ]];
         mkcert -cert-file "$TLS_DIR/portainer.crt" -key-file "$TLS_DIR/portainer.key" localhost 127.0.0.1
         chmod 600 "$TLS_DIR/portainer.key"
         CERT_OK=1
-        chg "generated mkcert-signed TLS cert for localhost/127.0.0.1 in $TLS_DIR (persistent; CA trusted on Windows via FR-15)"
+        chg "generated mkcert-signed TLS cert for localhost/127.0.0.1 in $TLS_DIR (persistent; CA trusted on Windows)"
     fi
 fi
-# Post-set verification: permissions must be 700 dir / 600 key (provable on
-# real Debian; Git Bash emulates chmod, so the sim proves the flow, not ACLs)
+# permission check: 700 dir / 600 key
 if [[ "$CERT_OK" == "1" ]]; then
     DIR_PERM="$(stat -c '%a' "$TLS_DIR" 2>/dev/null || echo '?')"
     KEY_PERM="$(stat -c '%a' "$TLS_DIR/portainer.key" 2>/dev/null || echo '?')"
@@ -772,23 +649,22 @@ CERT_MOUNTS=""
 CERT_FLAGS=""
 if [[ "$CERT_OK" == "1" ]]; then
     CERT_MOUNTS="-v $TLS_DIR/portainer.crt:/data/tls/portainer.crt -v $TLS_DIR/portainer.key:/data/tls/portainer.key"
-    # Portainer only loads the pair via CLI flags (api/internal/ssl/ssl.go: certSupplied
-    # = certPath!="" && keyPath!=""); a bare /data/tls mount is never read, and without
-    # the flags it keeps serving its own self-signed cert on 9443.
+    # Portainer reads the pair ONLY via CLI flags (certSupplied in
+    # api/internal/ssl/ssl.go) - a bare mount is never read, it serves self-signed.
     CERT_FLAGS="--sslcert /data/tls/portainer.crt --sslkey /data/tls/portainer.key"
 fi
-create_portainer() {   # single home for the exact run invocation (fresh-create and recreate paths share it)
+create_portainer() {   # args: mounts, flags - single home for the exact run invocation
+    local mounts="$1" flags="$2"
     run_docker run -d -p 127.0.0.1:9443:9443 --name portainer --restart=always \
         -v /var/run/docker.sock:/var/run/docker.sock \
         -v portainer_data:/data \
-        $CERT_MOUNTS \
+        $mounts \
         portainer/portainer-ce:latest \
-        $CERT_FLAGS >/dev/null
+        $flags >/dev/null
 }
 if portainer_exists; then
-    # Heal checks first (audit #8: LAN exposure auto-recreates instead of only
-    # warning). Do NOT wipe portainer_data: with the flags supplied, Portainer
-    # copies the pair over the datastore's self-signed one on boot.
+    # Heal first (LAN exposure auto-recreates, not just warns); do NOT wipe
+    # portainer_data - with the flags, Portainer copies the pair over the self-signed one.
     RECREATE=0
     RECREATE_WHY=""
     if [[ "$CERT_OK" == "1" ]] && ! run_docker inspect portainer --format '{{json .Mounts}}' 2>/dev/null | grep -q portainer.crt; then
@@ -803,7 +679,7 @@ if portainer_exists; then
         warn "existing portainer container needs recreation ($RECREATE_WHY)"
         run_docker rm -f portainer >/dev/null
         run_docker volume create portainer_data >/dev/null
-        create_portainer
+        create_portainer "$CERT_MOUNTS" "$CERT_FLAGS"
         chg "portainer recreated (loopback-only: 127.0.0.1:9443, mkcert TLS applied via --sslcert/--sslkey)"
     else
         PSTATE="$(portainer_state)"
@@ -816,18 +692,13 @@ if portainer_exists; then
     fi
 else
     run_docker volume create portainer_data >/dev/null
-    create_portainer
+    create_portainer "$CERT_MOUNTS" "$CERT_FLAGS"
     chg "portainer container created (loopback-only: 127.0.0.1:9443, not reachable from LAN)${CERT_OK:+ - mkcert TLS applied via --sslcert/--sslkey}"
 fi
-task_end
 
-# ============================================================ FR-18 ========
-task_start "FR-18" "Final status report" \
-    "Definition of done: status of docker, ddev, Portainer + all containers. No project is created."
+task_start "Final status report" \
+    "Final status report (docker, ddev, Portainer, containers); exit non-zero on failure."
 FAIL=0
-status() { # name, 0=pass|1=fail, detail
-    if [[ "$2" == "0" ]]; then echo "  ${C_OK}[PASS]${C_RESET} $1: $3"; else echo "  ${C_FAIL}[FAIL]${C_RESET} $1: $3"; FAIL=1; fi
-}
 DOCKER_STATE=$(sudo systemctl is-active docker 2>/dev/null || true)
 if [[ "$DOCKER_STATE" == "active" ]]; then
     status "docker daemon" 0 "active"
@@ -854,9 +725,7 @@ if [[ -z "$STACK_MISSING" ]]; then
 else
     status "zsh stack (antidote/patina/atuin/zoxide/fzf)" 1 "missing:${STACK_MISSING}"
 fi
-# Served-cert check: the portainer listener must serve the mkcert-signed cert,
-# NOT Portainer's own self-signed one (real-run bug class). Runs only on a
-# real machine (interop present); the sandbox has no listener, so it skips.
+# must serve the mkcert-signed cert, not Portainer's self-signed one
 if [[ -x /mnt/c/Windows/System32/wsl.exe ]]; then
     SERVED_ISSUER=""
     for _ in 1 2 3; do   # bounded grace: Portainer needs seconds to bind after create/start
@@ -867,7 +736,7 @@ if [[ -x /mnt/c/Windows/System32/wsl.exe ]]; then
     if [[ "$SERVED_ISSUER" == *"mkcert"* ]]; then
         status "portainer serving mkcert-signed TLS" 0 "$SERVED_ISSUER"
     else
-        status "portainer serving mkcert-signed TLS" 1 "issuer: ${SERVED_ISSUER:-none} (self-signed? recreate FR-16)"
+        status "portainer serving mkcert-signed TLS" 1 "issuer: ${SERVED_ISSUER:-none} (self-signed? rerun this script to recreate)"
     fi
 else
     skip "portainer serving mkcert-signed TLS: no interop (sandbox)"
@@ -901,10 +770,6 @@ if [[ "$PORT_OK" == "1" ]]; then
 else
     status "portainer" 1 "state=${PSTATE:-unknown}"
 fi
-# NOTE: the old WSL_SETUP_CAP_WARNING env-forwarded check was removed - after
-# the manual-handoff containment change an env var set in the elevated Windows
-# session cannot reach the separately-launched Debian shell (dead path); the
-# capability warning now stays in wsl-setup.ps1's printed handoff guide.
 echo ""
 echo "  All containers (docker ps -a):"
 run_docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}' | sed 's/^/    /'
