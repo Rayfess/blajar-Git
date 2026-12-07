@@ -271,7 +271,7 @@ else
 fi
 
 task_start "Development tools" \
-    "Install missing tools (curl, git, zsh, fzf, unzip, xz-utils, build-essential) + Node LTS via nvm + bun."
+    "Install missing tools (curl, git, zsh, fzf, unzip, xz-utils, build-essential) + Node LTS via nvm + bun + Windows clip.exe bridge."
 BASE_PKGS=(curl git zsh ca-certificates unzip xz-utils build-essential fzf)   # unzip: bun installer; xz-utils: nvm node tarballs; fzf: fzf-tab backend
 MISSING_PKGS=()
 for p in "${BASE_PKGS[@]}"; do
@@ -310,6 +310,15 @@ else
     bash "$BUN_INSTALLER"
     rm -f "$BUN_INSTALLER"
     chg "bun installed: $("$HOME/.bun/bin/bun" --version)"
+fi
+
+# --- Windows clipboard bridge: echo <text> | clip.exe -> Windows clipboard ---
+if [[ -e /mnt/c/Windows/System32/clip.exe ]]; then
+    mkdir -p "$HOME/.local/bin"
+    ln -sf /mnt/c/Windows/System32/clip.exe "$HOME/.local/bin/clip.exe"
+    chg "linked clip.exe into ~/.local/bin"
+else
+    warn "clip.exe not found at /mnt/c/Windows/System32 - clipboard bridge skipped"
 fi
 
 task_start "Shell setup (zsh)" \
