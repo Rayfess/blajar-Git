@@ -68,6 +68,7 @@ ZSH_COMPLETIONS_REF="0.36.0"
 ZSH_PATINA_VERSION="1.12.0"
 ATUIN_VERSION="v18.24.8"
 ZOXIDE_VERSION="v0.10.0"
+NVIM_VERSION="v0.13.0"
 
 # ------------------------------------------------------- presentation ------
 RUN_START_TS=$SECONDS
@@ -271,7 +272,7 @@ else
 fi
 
 task_start "Development tools" \
-    "Install missing tools (curl, git, zsh, fzf, unzip, xz-utils, build-essential) + Node LTS via nvm + bun + Windows clip.exe bridge."
+    "Install missing tools (curl, git, zsh, fzf, unzip, xz-utils, build-essential) + Node LTS via nvm + bun + Windows clip.exe bridge + Neovim (GitHub release)."
 BASE_PKGS=(curl git zsh ca-certificates unzip xz-utils build-essential fzf)   # unzip: bun installer; xz-utils: nvm node tarballs; fzf: fzf-tab backend
 MISSING_PKGS=()
 for p in "${BASE_PKGS[@]}"; do
@@ -319,6 +320,19 @@ if [[ -e /mnt/c/Windows/System32/clip.exe ]]; then
     chg "linked clip.exe into ~/.local/bin"
 else
     warn "clip.exe not found at /mnt/c/Windows/System32 - clipboard bridge skipped"
+fi
+
+# --- Neovim: pinned GitHub release to /opt, symlinked into /usr/local/bin ---
+NVIM_ARCH="$(uname -m | sed 's/^aarch64$/arm64/')"   # x86_64 | arm64
+if [[ "$(nvim --version 2>/dev/null | head -n1)" == "NVIM ${NVIM_VERSION}" ]]; then
+    skip "neovim ${NVIM_VERSION} already present"
+else
+    curl -fsSL "https://github.com/neovim/neovim/releases/download/${NVIM_VERSION}/nvim-linux-${NVIM_ARCH}.tar.gz" -o /tmp/nvim.tar.gz
+    sudo rm -rf "/opt/nvim-linux-${NVIM_ARCH}"
+    sudo tar -C /opt -xzf /tmp/nvim.tar.gz
+    rm -f /tmp/nvim.tar.gz   # cleanup only - contents already extracted to /opt
+    sudo ln -sf "/opt/nvim-linux-${NVIM_ARCH}/bin/nvim" /usr/local/bin/nvim
+    chg "neovim ${NVIM_VERSION} installed to /opt (symlink in /usr/local/bin)"
 fi
 
 task_start "Shell setup (zsh)" \
