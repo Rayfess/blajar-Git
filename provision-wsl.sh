@@ -322,17 +322,17 @@ else
     warn "clip.exe not found at /mnt/c/Windows/System32 - clipboard bridge skipped"
 fi
 
-# --- Neovim: pinned GitHub release to /opt, symlinked into /usr/local/bin ---
+# --- Neovim: pinned GitHub release to /opt; PATH wired in the managed .zshrc ---
 NVIM_ARCH="$(uname -m | sed 's/^aarch64$/arm64/')"   # x86_64 | arm64
-if [[ "$(nvim --version 2>/dev/null | head -n1)" == "NVIM ${NVIM_VERSION}" ]]; then
+NVIM_ROOT="/opt/nvim-linux-${NVIM_ARCH}"
+if [[ "$("$NVIM_ROOT/bin/nvim" --version 2>/dev/null | head -n1)" == "NVIM ${NVIM_VERSION}" ]]; then
     skip "neovim ${NVIM_VERSION} already present"
 else
     curl -fsSL "https://github.com/neovim/neovim/releases/download/${NVIM_VERSION}/nvim-linux-${NVIM_ARCH}.tar.gz" -o /tmp/nvim.tar.gz
-    sudo rm -rf "/opt/nvim-linux-${NVIM_ARCH}"
+    sudo rm -rf "$NVIM_ROOT"
     sudo tar -C /opt -xzf /tmp/nvim.tar.gz
-    rm -f /tmp/nvim.tar.gz   # cleanup only - contents already extracted to /opt
-    sudo ln -sf "/opt/nvim-linux-${NVIM_ARCH}/bin/nvim" /usr/local/bin/nvim
-    chg "neovim ${NVIM_VERSION} installed to /opt (symlink in /usr/local/bin)"
+    rm -f /tmp/nvim.tar.gz
+    chg "neovim ${NVIM_VERSION} installed to $NVIM_ROOT (PATH entry in .zshrc)"
 fi
 
 task_start "Shell setup (zsh)" \
@@ -418,7 +418,7 @@ alias ll='ls -l'
 alias la='ls -A'
 alias l='ls -CF'
 
-export PATH="$HOME/.local/bin:$HOME/.atuin/bin:$HOME/.bun/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/.atuin/bin:$HOME/.bun/bin:/opt/nvim-linux-x86_64/bin:$PATH"
 HISTFILE="${ZDOTDIR:-$HOME}/.zsh_history"
 HISTSIZE=50000
 SAVEHIST=50000
