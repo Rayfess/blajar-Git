@@ -1,0 +1,103 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "9router": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:20128/v1",
+        "apiKey": "abcd"
+      },
+      "models": {
+        "efisiensiAnggaran": {
+          "name": "efisiensiAnggaran",
+          "settings": {
+            "reasoningEffort": "medium"
+          },
+          "variants": [
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "medium", "settings": { "reasoningEffort": "medium" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "xhigh", "settings": { "reasoningEffort": "xhigh" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
+        },
+        "emBege": {
+          "name": "emBege",
+          "settings": {
+            "reasoningEffort": "medium"
+          },
+          "variants": [
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "medium", "settings": { "reasoningEffort": "medium" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "xhigh", "settings": { "reasoningEffort": "xhigh" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
+        },
+        "ikihaker": {
+          "name": "ikihaker",
+          "settings": {
+            "reasoningEffort": "medium"
+          },
+          "variants": [
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "medium", "settings": { "reasoningEffort": "medium" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "xhigh", "settings": { "reasoningEffort": "xhigh" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
+        },
+        "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free": {
+          "name": "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+          "settings": {
+            "reasoningEffort": "medium"
+          },
+          "variants": [
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "medium", "settings": { "reasoningEffort": "medium" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "xhigh", "settings": { "reasoningEffort": "xhigh" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
+        }
+      }
+    }
+  }/*, for windows office works
+  "mcp": {
+    "servers": {
+      "figcraft": {
+        "type": "local",
+        "command": [
+          "C:\\Program Files\\ArtCraft\\FigCraft\\figcraft-cli.exe",
+          "mcp",
+          "--automation-read-root",
+          "C:\\Users\\Narn\\Documents\\ArtCraft\\Agents\\FigCraft",
+          "--automation-write-root",
+          "C:\\Users\\Narn\\Documents\\ArtCraft\\Agents\\FigCraft"
+        ]
+      },
+      "wordcraft": {
+        "type": "local",
+        "command": [
+          "C:\\Program Files\\ArtCraft\\WordCraft\\wordcraft-cli.exe",
+          "mcp",
+          "--automation-read-root",
+          "C:\\Users\\Narn\\Documents\\ArtCraft\\Agents\\WordCraft",
+          "--automation-write-root",
+          "C:\\Users\\Narn\\Documents\\ArtCraft\\Agents\\WordCraft"
+        ]
+      },
+      "gridcraft": {
+        "type": "local",
+        "command": [
+          "C:\\Program Files\\ArtCraft\\GridCraft\\gridcraft-cli.exe",
+          "mcp",
+          "--automation-read-root",
+          "C:\\Users\\Narn\\Documents\\ArtCraft\\Agents\\GridCraft",
+          "--automation-write-root",
+          "C:\\Users\\Narn\\Documents\\ArtCraft\\Agents\\GridCraft"
+        ]
+      },
+    }
+  }*/
+}
