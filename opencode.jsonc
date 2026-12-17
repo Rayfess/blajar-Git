@@ -5,14 +5,12 @@
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": {
         "baseURL": "http://127.0.0.1:20128/v1",
-        "apiKey": "abcd"
+        "apiKey": "credentials"
       },
       "models": {
         "efisiensiAnggaran": {
           "name": "efisiensiAnggaran",
-          "settings": {
-            "reasoningEffort": "medium"
-          },
+          "settings": { "reasoningEffort": "medium" },
           "variants": [
             { "id": "low", "settings": { "reasoningEffort": "low" } },
             { "id": "medium", "settings": { "reasoningEffort": "medium" } },
@@ -23,9 +21,7 @@
         },
         "emBege": {
           "name": "emBege",
-          "settings": {
-            "reasoningEffort": "medium"
-          },
+          "settings": { "reasoningEffort": "medium" },
           "variants": [
             { "id": "low", "settings": { "reasoningEffort": "low" } },
             { "id": "medium", "settings": { "reasoningEffort": "medium" } },
@@ -36,9 +32,7 @@
         },
         "ikihaker": {
           "name": "ikihaker",
-          "settings": {
-            "reasoningEffort": "medium"
-          },
+          "settings": { "reasoningEffort": "medium" },
           "variants": [
             { "id": "low", "settings": { "reasoningEffort": "low" } },
             { "id": "medium", "settings": { "reasoningEffort": "medium" } },
@@ -49,9 +43,7 @@
         },
         "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free": {
           "name": "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
-          "settings": {
-            "reasoningEffort": "medium"
-          },
+          "settings": { "reasoningEffort": "medium" },
           "variants": [
             { "id": "low", "settings": { "reasoningEffort": "low" } },
             { "id": "medium", "settings": { "reasoningEffort": "medium" } },
@@ -64,22 +56,14 @@
     }
   },
   "agents": {
-      "plan": {
-        "model": "9router/emBege#high"
-      },
-      "build": {
-        "model": "9router/emBege#medium"
-      },
-      "explore": {
-        "model": "9router/efisiensiAnggaran#low"
-      },
-      "debugger": {
-        "model": "9router/emBege#high"
-      },
-      "reviewer": {
-        "model": "9router/efisiensiAnggaran#high"
-      }
-  }/*, for windows office works
+    "plan": { "model": "9router/emBege#high" },
+    "build": { "model": "9router/emBege#medium" },
+    "explore": { "model": "9router/efisiensiAnggaran#low" },
+    "debugger": { "model": "9router/emBege#high" },
+    "reviewer": { "model": "9router/efisiensiAnggaran#high" }
+  }
+  /* for windows office works
+  ,
   "mcp": {
     "servers": {
       "figcraft": {
@@ -114,7 +98,8 @@
           "--automation-write-root",
           "C:\\Users\\Narn\\Documents\\ArtCraft\\Agents\\GridCraft"
         ]
-      },
+      }
     }
-  }*/
+  }
+  */
 }
