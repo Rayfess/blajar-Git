@@ -62,6 +62,23 @@
         }
       }
     }
+  },
+  "agents": {
+      "plan": {
+        "model": "9router/emBege#high"
+      },
+      "build": {
+        "model": "9router/emBege#medium"
+      },
+      "explore": {
+        "model": "9router/efisiensiAnggaran#low"
+      },
+      "debugger": {
+        "model": "9router/emBege#high"
+      },
+      "reviewer": {
+        "model": "9router/efisiensiAnggaran#high"
+      }
   }/*, for windows office works
   "mcp": {
     "servers": {
