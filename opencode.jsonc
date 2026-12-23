@@ -39,42 +39,17 @@
         }
       }
     }
-  }, /* mcp for office case - remove this if putted on wsl */
+  }, /* mcp for office case using artcraft launcher - remove this if putted on wsl */
   "mcp": {
+    // activate artcraft launcher using [toml] config : %LOCALAPPDATA%\ArtCraft\flags.toml >[flags]/nAI-MCP = true
     "servers": {
-      "figcraft": {
+      "artcraft": {
         "type": "local",
         "command": [
-          "C:\\Program Files\\ArtCraft\\FigCraft\\figcraft-cli.exe",
-          "mcp",
-          "--automation-read-root",
-          "C:\\Users\\Narn\\Documents\\ArtCraft\\Agents\\FigCraft",
-          "--automation-write-root",
-          "C:\\Users\\Narn\\Documents\\ArtCraft\\Agents\\FigCraft"
-        ]
+          "C:\\Users\\Narn\\AppData\\Local\\ArtCraft\\mcp\\bin\\craft-ai-mcp.exe",
+          "--stdio",
+        ],
       },
-      "wordcraft": {
-        "type": "local",
-        "command": [
-          "C:\\Program Files\\ArtCraft\\WordCraft\\wordcraft-cli.exe",
-          "mcp",
-          "--automation-read-root",
-          "C:\\Users\\Narn\\Documents\\ArtCraft\\Agents\\WordCraft",
-          "--automation-write-root",
-          "C:\\Users\\Narn\\Documents\\ArtCraft\\Agents\\WordCraft"
-        ]
-      },
-      "gridcraft": {
-        "type": "local",
-        "command": [
-          "C:\\Program Files\\ArtCraft\\GridCraft\\gridcraft-cli.exe",
-          "mcp",
-          "--automation-read-root",
-          "C:\\Users\\Narn\\Documents\\ArtCraft\\Agents\\GridCraft",
-          "--automation-write-root",
-          "C:\\Users\\Narn\\Documents\\ArtCraft\\Agents\\GridCraft"
-        ]
-      }
-    }
-  }
+    },
+  },
 }
