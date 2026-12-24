@@ -191,6 +191,29 @@ fi
 inv zsh    "Development tools" zsh --version
 inv curl   "Development tools" curl --version
 inv fzf    "Development tools" fzf --version
+# uv + uv-managed python/python3/py shims (queued for installation in the python-uv stage)
+UV_PY_DIR="$HOME/.local/share/uv/python"
+if [[ -x "$HOME/.local/bin/uv" ]]; then
+    UV_PY_DIR="$("$HOME/.local/bin/uv" python dir 2>/dev/null || echo "$UV_PY_DIR")"
+fi
+if c="$(command -v uv 2>/dev/null)" || [[ -x "$HOME/.local/bin/uv" ]]; then
+    UV_BIN="${c:-$HOME/.local/bin/uv}"
+    ok "uv: $UV_BIN [$("$UV_BIN" --version 2>/dev/null | head -n1)]"
+else
+    ab "uv: not installed (queued for installation in the python-uv stage)"
+fi
+for pyname in python python3 py; do
+    if c="$(command -v "$pyname" 2>/dev/null)"; then
+        pv="$("$pyname" --version 2>&1 | head -n1 || true)"
+        if [[ "$(readlink -f "$c" 2>/dev/null || echo "$c")" == "$UV_PY_DIR/"* ]]; then
+            ok "$pyname: $c [$pv] (uv-managed)"
+        else
+            ab "$pyname: $c [$pv] (not uv-managed; queued for replacement in the python-uv stage)"
+        fi
+    else
+        ab "$pyname: not installed (queued for installation in the python-uv stage)"
+    fi
+done
 # atuin lives outside PATH (~/.atuin/bin) - check the file too, same pattern as bun
 if c="$(command -v atuin 2>/dev/null)" || [[ -x "$HOME/.atuin/bin/atuin" ]]; then
     ATUIN_BIN="${c:-$HOME/.atuin/bin/atuin}"
@@ -333,6 +356,56 @@ else
     sudo tar -C /opt -xzf /tmp/nvim.tar.gz
     rm -f /tmp/nvim.tar.gz
     chg "neovim ${NVIM_VERSION} installed to $NVIM_ROOT (PATH entry in .zshrc)"
+fi
+
+task_start "Python (uv)" \
+    "Update/install uv, install latest stable Python, and wire uv-managed python/python3/py into ~/.local/bin."
+export PATH="$HOME/.local/bin:$PATH"
+UV_BIN="$HOME/.local/bin/uv"
+if [[ -x "$UV_BIN" ]]; then
+    UV_OLD="$("$UV_BIN" --version 2>/dev/null | head -n1 || echo 'unknown')"
+    "$UV_BIN" self update >/dev/null
+    UV_NEW="$("$UV_BIN" --version 2>/dev/null | head -n1 || echo 'unknown')"
+    if [[ "$UV_OLD" == "$UV_NEW" ]]; then
+        skip "uv already latest ($UV_NEW)"
+    else
+        chg "uv updated: $UV_OLD -> $UV_NEW"
+    fi
+else
+    UV_INSTALLER="$(mktemp)"
+    curl -fsSL https://astral.sh/uv/install.sh -o "$UV_INSTALLER"   # inspectable before running
+    env UV_NO_MODIFY_PATH=1 sh "$UV_INSTALLER"
+    rm -f "$UV_INSTALLER"
+    chg "uv installed: $("$UV_BIN" --version 2>/dev/null | head -n1)"
+fi
+UV_PY_DIR="$("$UV_BIN" python dir 2>/dev/null || echo "$HOME/.local/share/uv/python")"
+# Preserve foreign executables/symlinks (not pointing into uv's managed Python dir) before uv manages them.
+for pyname in python python3 py; do
+    target="$HOME/.local/bin/$pyname"
+    if [[ -e "$target" || -L "$target" ]]; then
+        resolved="$(readlink -f "$target" 2>/dev/null || true)"
+        if [[ "$resolved" != "$UV_PY_DIR/"* ]]; then
+            backup="${target}.bak-$(date +%Y%m%d-%H%M%S)"
+            mv "$target" "$backup"
+            chg "backed up non-uv $pyname to $(basename "$backup")"
+        fi
+    fi
+done
+PY_BEFORE="$("$UV_BIN" python find --managed-python 2>/dev/null || true)"
+"$UV_BIN" python install --default   # latest stable CPython + uv-managed python/python3 shims
+PY_AFTER="$("$UV_BIN" python find --managed-python 2>/dev/null || true)"
+if [[ -z "$PY_AFTER" ]]; then
+    die "uv python install --default did not produce a managed Python interpreter"
+elif [[ "$PY_BEFORE" == "$PY_AFTER" ]]; then
+    skip "latest stable Python already present: $PY_AFTER"
+else
+    chg "latest stable Python installed via uv: $PY_AFTER"
+fi
+if [[ "$(readlink "$HOME/.local/bin/py" 2>/dev/null || true)" == "python3" ]]; then
+    skip "py -> python3 link already present"
+else
+    ln -sfn python3 "$HOME/.local/bin/py"
+    chg "linked py -> python3 (Linux alias; Windows py launcher flags not supported)"
 fi
 
 task_start "Shell setup (zsh)" \
@@ -747,6 +820,38 @@ if [[ -z "$STACK_MISSING" ]]; then
     status "zsh stack (antidote/patina/atuin/zoxide/fzf)" 0 "all present"
 else
     status "zsh stack (antidote/patina/atuin/zoxide/fzf)" 1 "missing:${STACK_MISSING}"
+fi
+# uv + latest stable Python: all three names must resolve to the same uv-managed interpreter
+UV_BIN="$HOME/.local/bin/uv"
+UV_PY_DIR="$HOME/.local/share/uv/python"
+UV_LATEST_REAL=""
+if [[ -x "$UV_BIN" ]]; then
+    UV_PY_DIR="$("$UV_BIN" python dir 2>/dev/null || echo "$UV_PY_DIR")"
+    UV_LATEST_REAL="$(readlink -f "$("$UV_BIN" python find --managed-python 2>/dev/null || true)" 2>/dev/null || true)"
+    status "uv" 0 "$("$UV_BIN" --version 2>/dev/null | head -n1)"
+else
+    status "uv" 1 "not installed at $UV_BIN"
+fi
+PY_MISSING=""
+PY_DIFF=""
+PY_VERS=""
+for pyname in python python3 py; do
+    if c="$(command -v "$pyname" 2>/dev/null)" && [[ "$(readlink -f "$c" 2>/dev/null || echo "$c")" == "$UV_PY_DIR/"* ]]; then
+        pv="$("$pyname" --version 2>&1 | head -n1 || true)"
+        PY_VERS="${PY_VERS:+$PY_VERS; }$pyname=$pv"
+        if [[ -n "$UV_LATEST_REAL" && "$(readlink -f "$c" 2>/dev/null || echo "$c")" != "$UV_LATEST_REAL" ]]; then
+            PY_DIFF="${PY_DIFF} $pyname"
+        fi
+    else
+        PY_MISSING="${PY_MISSING} $pyname"
+    fi
+done
+if [[ -n "$PY_MISSING" ]]; then
+    status "python (uv latest stable)" 1 "missing/not uv-managed:${PY_MISSING}"
+elif [[ -n "$PY_DIFF" ]]; then
+    status "python (uv latest stable)" 1 "not pointing at latest managed Python:${PY_DIFF} ($PY_VERS)"
+else
+    status "python (uv latest stable)" 0 "$PY_VERS"
 fi
 # must serve the mkcert-signed cert, not Portainer's self-signed one
 if [[ -x /mnt/c/Windows/System32/wsl.exe ]]; then
